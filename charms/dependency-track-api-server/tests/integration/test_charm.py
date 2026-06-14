@@ -1,35 +1,37 @@
-# Copyright 2026 Ubuntu
+# Copyright 2026 Tony Meyer
 # See LICENSE file for licensing details.
 #
-# The integration tests use the Jubilant library. See https://documentation.ubuntu.com/jubilant/
-# To learn more about testing, see https://documentation.ubuntu.com/ops/latest/explanation/testing/
+# The integration tests use the Jubilant library.
+# See https://documentation.ubuntu.com/jubilant/
 
 import logging
 import pathlib
 
 import jubilant
-import pytest
 import yaml
 
 logger = logging.getLogger(__name__)
 
 METADATA = yaml.safe_load(pathlib.Path("charmcraft.yaml").read_text())
+APP = "dependency-track-api-server"
+POSTGRESQL = "postgresql-k8s"
 
 
-def test_deploy(charm: pathlib.Path, juju: jubilant.Juju):
-    """Deploy the charm under test."""
-    resources = {
-        "some-container-image": METADATA["resources"]["some-container-image"]["upstream-source"]
-    }
-    juju.deploy(charm.resolve(), app="dependency-track-api-server", resources=resources)
-    juju.wait(jubilant.all_active)
+def test_deploy_and_relate(charm: pathlib.Path, juju: jubilant.Juju):
+    """Deploy the API server with PostgreSQL and check it becomes active."""
+    image = METADATA["resources"]["api-server-image"]["upstream-source"]
+
+    juju.deploy(POSTGRESQL, channel="14/stable", trust=True)
+    juju.deploy(charm.resolve(), app=APP, resources={"api-server-image": image})
+
+    # Without a database the API server is blocked, by design.
+    juju.wait(lambda status: status.apps[APP].app_status.current == "blocked")
+
+    juju.integrate(f"{APP}:database", POSTGRESQL)
+    juju.wait(jubilant.all_active, timeout=900)
 
 
-# If you implement dependency_track_api_server.get_version in the charm source,
-# remove the @pytest.mark.skip line to enable this test.
-# Alternatively, remove this test if you don't need it.
-@pytest.mark.skip(reason="dependency_track_api_server.get_version is not implemented")
-def test_workload_version_is_set(charm: pathlib.Path, juju: jubilant.Juju):
-    """Check that the correct version of the workload is running."""
-    version = juju.status().apps["dependency-track-api-server"].version
-    assert version == "3.14"  # Replace 3.14 by the expected version of the workload.
+def test_workload_version_is_set(juju: jubilant.Juju):
+    """The charm reports the running Dependency-Track version."""
+    version = juju.status().apps[APP].version
+    assert version.startswith("5."), f"unexpected workload version: {version!r}"

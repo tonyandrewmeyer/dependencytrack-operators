@@ -1,0 +1,42 @@
+# A Juju bundle that deploys a complete Dependency-Track stack: the two
+# Dependency-Track charms, PostgreSQL, and Traefik ingress, wired together.
+#
+# Deploy with:
+#   juju deploy ./bundle/bundle.yaml --trust
+#
+# For observability, relate the api-server's metrics-endpoint, grafana-dashboard
+# and logging endpoints to the Canonical Observability Stack (see the docs).
+#
+# The Terraform module in ../terraform is the recommended way to manage a
+# production deployment; this bundle is a convenient starting point.
+name: dependency-track
+description: |
+  OWASP Dependency-Track v5: an intelligent software composition analysis
+  platform, deployed as two charms backed by PostgreSQL and exposed via Traefik.
+applications:
+  dependency-track-api-server:
+    charm: dependency-track-api-server
+    channel: latest/stable
+    scale: 1
+    constraints: arch=amd64 mem=4096M
+    trust: false
+  dependency-track-frontend:
+    charm: dependency-track-frontend
+    channel: latest/stable
+    scale: 1
+    constraints: arch=amd64
+  postgresql-k8s:
+    charm: postgresql-k8s
+    channel: 14/stable
+    scale: 1
+    trust: true
+  traefik-k8s:
+    charm: traefik-k8s
+    channel: latest/stable
+    scale: 1
+    trust: true
+relations:
+  - [dependency-track-api-server:database, postgresql-k8s:database]
+  - [dependency-track-frontend:dependency-track, dependency-track-api-server:dependency-track]
+  - [dependency-track-api-server:ingress, traefik-k8s:ingress]
+  - [dependency-track-frontend:ingress, traefik-k8s:ingress]
