@@ -1,0 +1,55 @@
+# Prometheus alert rules for the Dependency-Track API server.
+#
+# Expressions are intentionally generic: the metrics-endpoint relation library
+# injects Juju topology label matchers (juju_model, juju_application, ...) into
+# every expression, so each rule only fires for this application's units.
+groups:
+  - name: dependency-track-api-server
+    rules:
+      - alert: DependencyTrackApiServerDown
+        expr: up == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Dependency-Track API server is down.
+          description: >-
+            The Dependency-Track API server target {{ $labels.instance }} has
+            been unreachable for more than 5 minutes. The web UI and REST API are
+            unavailable.
+
+      - alert: DependencyTrackDatabasePoolSaturated
+        expr: hikaricp_connections_active / hikaricp_connections_max > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Dependency-Track database connection pool is nearly exhausted.
+          description: >-
+            More than 90% of the database connection pool has been in use for
+            over 10 minutes. Sustained saturation can slow down analysis and the
+            UI. Consider increasing the pool size (dt.datasource.pool.max-size)
+            or scaling PostgreSQL.
+
+      - alert: DependencyTrackDatabaseConnectionsPending
+        expr: hikaricp_connections_pending > 0
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Threads are waiting for a Dependency-Track database connection.
+          description: >-
+            Threads have been waiting to acquire a database connection for more
+            than 10 minutes, indicating the connection pool is a bottleneck.
+
+      - alert: DependencyTrackHighHeapUsage
+        expr: jvm_memory_used_bytes{area="heap"} / jvm_memory_max_bytes{area="heap"} > 0.95
+        for: 15m
+        labels:
+          severity: warning
+        annotations:
+          summary: Dependency-Track JVM heap usage is very high.
+          description: >-
+            JVM heap usage has been above 95% for more than 15 minutes. The API
+            server may be close to OutOfMemory errors; consider increasing the
+            memory allocated to the units.

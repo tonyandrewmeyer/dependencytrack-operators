@@ -1,19 +1,25 @@
-# This file configures Charmcraft.
-# See https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/
+# Charmcraft configuration for the Dependency-Track API server charm.
+# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/
 type: charm
 name: dependency-track-api-server
-title: Charm Template
-summary: A very short one-line summary of the charm.
+title: Dependency-Track API Server
+summary: The API server and analysis engine of OWASP Dependency-Track.
 description: |
-  A single sentence that says what the charm is, concisely and memorably.
+  Dependency-Track is an intelligent Software Composition Analysis (SCA)
+  platform from the OWASP Foundation. It continuously analyses the open-source
+  and third-party components an organisation depends on, using CycloneDX
+  Software Bills of Materials (SBOMs), to identify and reduce software supply
+  chain risk.
 
-  A paragraph of one to three short sentences, that describe what the charm does.
+  This charm operates the Dependency-Track **API server**: the REST API, web
+  context, and the embedded analysis engine that performs vulnerability
+  analysis, policy evaluation, and notifications. It requires a PostgreSQL
+  database and is designed to be related to the dependency-track-frontend charm
+  for the web UI, to an ingress for external access, and to the Canonical
+  Observability Stack for metrics, logs, and dashboards.
 
-  A third paragraph that explains what need the charm meets.
+  This is a Kubernetes charm and must be deployed on a Kubernetes cloud.
 
-  Finally, a paragraph that describes whom the charm is useful for.
-
-# Documentation:
 # https://documentation.ubuntu.com/charmcraft/stable/howto/build-guides/select-platforms/
 base: ubuntu@24.04
 platforms:
@@ -24,48 +30,252 @@ assumes:
   - juju >= 3.6
   - k8s-api
 
+# The workload container, backed by the Dependency-Track API server rock/image.
+# Persistent data (local file storage and other application data) lives on the
+# 'data' storage mounted at /data.
+containers:
+  api-server:
+    resource: api-server-image
+    mounts:
+      - storage: data
+        location: /data
+
+resources:
+  api-server-image:
+    type: oci-image
+    description: >-
+      OCI image for the Dependency-Track API server. Pinned to an explicit
+      upstream release for reproducibility; upstream's ':latest' tag still
+      tracks the v4 series.
+    upstream-source: docker.io/dependencytrack/apiserver:5.0.1
+
+storage:
+  data:
+    type: filesystem
+    location: /data
+    minimum-size: 1G
+    description: |
+      Persistent data directory for the API server (mounted at /data). Holds the
+      'local' file store (uploaded BOMs and generated reports) and other
+      application files. When running more than one API server unit, switch the
+      file storage to S3 (see the 's3' relation and the 'file-storage' config),
+      because 'local' storage is not shared between units.
+
+# Relations.
+requires:
+  database:
+    interface: postgresql_client
+    limit: 1
+    optional: false
+  ingress:
+    interface: ingress
+    limit: 1
+    optional: true
+  logging:
+    interface: loki_push_api
+    optional: true
+  s3:
+    interface: s3
+    limit: 1
+    optional: true
+
+provides:
+  dependency-track:
+    interface: dependency_track
+    optional: true
+  metrics-endpoint:
+    interface: prometheus_scrape
+    optional: true
+  grafana-dashboard:
+    interface: grafana_dashboard
+    optional: true
+
+peers:
+  peers:
+    interface: dependency_track_peer
+
+# Charm configuration. Curated, typed options cover common operations; the
+# 'extra-config' escape hatch exposes any other Dependency-Track property.
+config:
+  options:
+    log-level:
+      description: |
+        Log level for the API server. One of: TRACE, DEBUG, INFO, WARN, ERROR.
+      type: string
+      default: INFO
+    jvm-extra-options:
+      description: |
+        Extra options appended to the JVM command line (EXTRA_JAVA_OPTIONS), for
+        example to tune heap or garbage collection. The image already sets sane
+        defaults (G1GC, MaxRAMPercentage=80).
+      type: string
+      default: ""
+    bcrypt-rounds:
+      description: |
+        Number of bcrypt rounds used when hashing managed user passwords. Higher
+        is more secure but slower. The upstream default is 14.
+      type: int
+      default: 14
+    api-key-prefix:
+      description: Prefix applied to generated API keys (max 251 characters).
+      type: string
+      default: odt_
+    session-timeout-minutes:
+      description: User session timeout, in minutes.
+      type: int
+      default: 480
+    telemetry-enabled:
+      description: |
+        Whether the API server may submit anonymous usage telemetry upstream.
+        Disabled by default to respect operator privacy.
+      type: boolean
+      default: false
+
+    # Metrics ----------------------------------------------------------------
+    metrics-enabled:
+      description: |
+        Expose Prometheus metrics on the management port (9000) at /metrics.
+        Enabled by default so the metrics-endpoint relation works out of the
+        box; metrics are only reachable in-cluster.
+      type: boolean
+      default: true
+
+    # CORS -------------------------------------------------------------------
+    cors-allowed-origins:
+      description: |
+        Comma-separated list of origins allowed to call the REST API (CORS). The
+        default '*' allows the frontend to call the API from any origin; for
+        hardening, set this to the frontend's external URL.
+      type: string
+      default: "*"
+
+    # File storage -----------------------------------------------------------
+    file-storage:
+      description: |
+        Backend for storing uploaded BOMs and generated files. One of:
+          local  - on the 'data' storage (default; single-unit only)
+          s3     - object storage; required when scaling beyond one unit
+                   (relate to an s3-integrator over the 's3' endpoint)
+          memory - ephemeral, for testing only
+      type: string
+      default: local
+
+    # OpenID Connect (also propagated to the frontend) -----------------------
+    oidc-enabled:
+      description: Enable OpenID Connect authentication.
+      type: boolean
+      default: false
+    oidc-issuer:
+      description: |
+        OIDC issuer URL. Must expose /.well-known/openid-configuration.
+      type: string
+      default: ""
+    oidc-client-id:
+      description: OIDC client ID.
+      type: string
+      default: ""
+    oidc-username-claim:
+      description: Token claim that contains the username.
+      type: string
+      default: name
+    oidc-teams-claim:
+      description: Token claim that contains group/team memberships.
+      type: string
+      default: groups
+    oidc-user-provisioning:
+      description: Automatically create local accounts for OIDC users on first login.
+      type: boolean
+      default: false
+    oidc-team-synchronization:
+      description: Synchronise team membership from the OIDC teams claim.
+      type: boolean
+      default: false
+    oidc-teams-default:
+      description: |
+        Comma-separated default teams for auto-provisioned OIDC users.
+      type: string
+      default: ""
+    oidc-flow:
+      description: |
+        OIDC flow used by the frontend login: 'code' (Authorization Code + PKCE)
+        or 'implicit'.
+      type: string
+      default: code
+    oidc-scope:
+      description: OIDC scopes requested by the frontend.
+      type: string
+      default: openid profile email
+    oidc-login-button-text:
+      description: Custom text for the OIDC login button in the frontend.
+      type: string
+      default: ""
+
+    # LDAP -------------------------------------------------------------------
+    ldap-enabled:
+      description: Enable LDAP authentication.
+      type: boolean
+      default: false
+    ldap-server-url:
+      description: LDAP server URL, e.g. ldaps://ldap.example.com:636.
+      type: string
+      default: ""
+    ldap-base-dn:
+      description: Base DN for directory queries, e.g. dc=example,dc=com.
+      type: string
+      default: ""
+    ldap-security-auth:
+      description: "LDAP authentication level: none, simple, or strong."
+      type: string
+      default: simple
+    ldap-bind-username:
+      description: DN of the bind (service) account used to query the directory.
+      type: string
+      default: ""
+    ldap-bind-password:
+      description: |
+        Password for the LDAP bind account, provided as a Juju user secret. Grant
+        the secret to this application and set this option to the secret URI.
+      type: secret
+    ldap-username-format:
+      description: |
+        Format applied to a username before authentication (use %s), e.g.
+        %s@example.com.
+      type: string
+      default: ""
+    ldap-name-attribute:
+      description: LDAP attribute that holds the user identifier.
+      type: string
+      default: userPrincipalName
+    ldap-mail-attribute:
+      description: LDAP attribute that holds the user's email address.
+      type: string
+      default: mail
+    ldap-user-provisioning:
+      description: Automatically create local accounts for LDAP users.
+      type: boolean
+      default: false
+    ldap-team-synchronization:
+      description: Synchronise team membership from LDAP groups.
+      type: boolean
+      default: false
+
+    # Escape hatch -----------------------------------------------------------
+    extra-config:
+      description: |
+        Additional Dependency-Track configuration properties, one per line, in
+        'dt.key=value' form (for example 'dt.cors.allowed-methods=GET,POST').
+        These are translated to the corresponding environment variables and
+        merged last, so they override options set above. Use this for any
+        property not exposed as a dedicated config option. See
+        https://docs.dependencytrack.org/ for the full property reference.
+      type: string
+      default: ""
+
 parts:
   charm:
     plugin: uv
     source: .
     build-snaps:
       - astral-uv
-
-# (Optional) Configuration options for the charm
-# This config section defines charm config options, and populates the Configure
-# tab on Charmhub.
-# More information on this section at:
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#config
-# General configuration documentation:
-# https://documentation.ubuntu.com/juju/3.6/reference/configuration/#application-configuration
-config:
-  options:
-    # An example config option to customise the log level of the workload
-    log-level:
-      description: |
-        Configures the log level of gunicorn.
-
-        Acceptable values are: "info", "debug", "warning", "error" and "critical"
-      default: "info"
-      type: string
-
-# Your workload's containers.
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#containers
-containers:
-  some-container:
-    resource: some-container-image
-
-# This field populates the Resources tab on Charmhub.
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#resources
-resources:
-  # An OCI image resource for each container listed above.
-  # You may remove this if your charm will run without a workload sidecar container.
-  some-container-image:
-    type: oci-image
-    description: OCI image for the 'some-container' container
-    # The upstream-source field is ignored by Charmcraft and Juju, but it can be
-    # useful to developers in identifying the source of the OCI image.  It is also
-    # used by the 'canonical/charming-actions' GitHub action for automated releases.
-    # The test_deploy function in tests/integration/test_charm.py reads upstream-source
-    # to determine which OCI image to use when running the charm's integration tests.
-    upstream-source: some-repo/some-image:some-tag
+    build-packages:
+      - git

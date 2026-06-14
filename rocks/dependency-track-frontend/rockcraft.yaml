@@ -1,0 +1,89 @@
+# Rock for the Dependency-Track frontend (single-page web UI).
+#
+# The frontend is a static Vue single-page application. Upstream publishes the
+# built assets as a release artifact (`frontend-dist.zip`); we serve them with
+# nginx on an Ubuntu base, running fully unprivileged. Runtime configuration
+# (API_BASE_URL, OIDC settings, ...) lives in `static/config.json`, which the
+# charm renders and pushes at runtime via Pebble.
+#
+# See https://documentation.ubuntu.com/rockcraft/ for the file format.
+name: dependency-track-frontend
+summary: OWASP Dependency-Track frontend (web UI)
+description: |
+  The single-page web user interface for Dependency-Track, the OWASP software
+  composition analysis platform. Static assets are served by nginx. This rock
+  is operated by the dependency-track-frontend Juju charm.
+license: Apache-2.0
+
+# Upstream Dependency-Track frontend version shipped by this rock.
+version: "5.0.1"
+
+# A 'bare' base would be smaller, but nginx pulls in enough of the base system
+# (libc, mime types, CA certs) that an ubuntu base keeps the build simple and
+# patchable. The rock is still small (~no JRE, just nginx + static assets).
+base: ubuntu@24.04
+build-base: ubuntu@24.04
+platforms:
+  amd64:
+  arm64:
+
+# Pebble runs the workload as this unprivileged user (provided by the base rock).
+run-user: _daemon_
+
+services:
+  nginx:
+    override: replace
+    summary: nginx serving the Dependency-Track SPA
+    # daemon off keeps nginx in the foreground so Pebble supervises it directly.
+    command: nginx -g 'daemon off;'
+    startup: enabled
+    on-check-failure:
+      online: restart
+
+checks:
+  online:
+    override: replace
+    level: ready
+    threshold: 3
+    http:
+      # nginx serves the SPA entrypoint; a 200 means the UI is being served.
+      url: http://localhost:8080/
+
+parts:
+  # The built single-page application, downloaded from the upstream release.
+  frontend-dist:
+    plugin: dump
+    source: https://github.com/DependencyTrack/frontend/releases/download/5.0.1/frontend-dist.zip
+    source-type: zip
+    organize:
+      # Lay the SPA out at the web root expected by the nginx site config.
+      dist: opt/owasp/dependency-track-frontend
+    stage:
+      - opt/owasp/dependency-track-frontend
+
+  # nginx itself, from the Ubuntu archive (security-patched).
+  nginx:
+    plugin: nil
+    stage-packages:
+      - nginx-core
+      - ca-certificates
+    stage:
+      # Our 'config' part provides nginx.conf; drop the packaged default so the
+      # two parts don't collide on the same path.
+      - -etc/nginx/nginx.conf
+    override-prime: |
+      craftctl default
+      # Provide the fallback error page directory referenced by the site config.
+      mkdir -p usr/share/nginx/html
+
+  # Our nginx configuration: a complete, self-contained config that runs nginx
+  # unprivileged, listens on 8080, and serves the SPA with history-mode routing.
+  config:
+    plugin: dump
+    source: config
+    organize:
+      nginx.conf: etc/nginx/nginx.conf
+      dependency-track.conf: etc/nginx/dependency-track.conf
+    permissions:
+      - path: etc/nginx
+        mode: "755"
