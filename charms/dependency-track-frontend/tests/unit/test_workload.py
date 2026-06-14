@@ -41,6 +41,38 @@ class TestRenderConfigJson:
         assert config["FEATURE_FLAGS"]["GLOBAL_VULNERABILITY_AUDIT"] is True
 
 
+class TestBasePath:
+    def test_no_url(self):
+        assert workload.base_path_from_url(None) == "/"
+
+    def test_subdomain_routing(self):
+        assert workload.base_path_from_url("https://dt.example.com") == "/"
+
+    def test_path_routing(self):
+        assert (
+            workload.base_path_from_url("http://10.0.0.1/model-dependency-track-frontend")
+            == "/model-dependency-track-frontend/"
+        )
+
+
+class TestRewriteBaseHref:
+    def test_rewrite_to_prefix(self):
+        html = "<head><base href=/ ><title>x</title></head>"
+        out = workload.rewrite_base_href(html, "/model-app/")
+        assert "<base href=/model-app/>" in out
+        assert "<base href=/ >" not in out
+
+    def test_idempotent(self):
+        html = "<head><base href=/model-app/></head>"
+        once = workload.rewrite_base_href(html, "/model-app/")
+        twice = workload.rewrite_base_href(once, "/model-app/")
+        assert once == twice
+
+    def test_no_base_tag_unchanged(self):
+        html = "<head><title>x</title></head>"
+        assert workload.rewrite_base_href(html, "/p/") == html
+
+
 class TestPebbleLayer:
     def test_service(self):
         layer = workload.pebble_layer()

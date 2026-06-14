@@ -58,6 +58,7 @@ class DependencyTrackFrontendCharm(ops.CharmBase):
             api_url, bool(self.config["api-with-credentials"]), oidc
         )
         self.container.push(workload.CONFIG_JSON_PATH, config_json, make_dirs=True)
+        self._set_base_path()
         self.container.add_layer("frontend", workload.pebble_layer(), combine=True)
         self.container.replan()
 
@@ -81,6 +82,23 @@ class DependencyTrackFrontendCharm(ops.CharmBase):
         """Return whether the workload's readiness check is passing."""
         checks = self.container.get_checks(level=ops.pebble.CheckLevel.READY)
         return all(check.status == ops.pebble.CheckStatus.UP for check in checks.values())
+
+    def _set_base_path(self) -> None:
+        """Point the SPA's <base href> at the ingress path prefix, if any.
+
+        With Traefik's default path-based routing the SPA is served under a
+        prefix; without this the browser would request assets from the domain
+        root and they would 404.
+        """
+        base_path = workload.base_path_from_url(self.ingress.url)
+        try:
+            index = self.container.pull(workload.INDEX_HTML_PATH).read()
+        except ops.pebble.PathError:
+            logger.warning("%s not found; cannot set base path", workload.INDEX_HTML_PATH)
+            return
+        rewritten = workload.rewrite_base_href(str(index), base_path)
+        if rewritten != index:
+            self.container.push(workload.INDEX_HTML_PATH, rewritten)
 
     def _api_settings(self) -> tuple[str, dict[str, str]]:
         """Resolve the API base URL and OIDC settings.

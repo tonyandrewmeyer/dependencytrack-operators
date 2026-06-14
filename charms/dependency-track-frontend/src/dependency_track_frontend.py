@@ -12,6 +12,7 @@ pure, charm-independent logic for rendering that file and the Pebble layer.
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 CONTAINER_NAME = "frontend"
@@ -21,6 +22,9 @@ SERVICE_NAME = "nginx"
 # browser fetches (paths match the upstream image layout).
 APP_DIR = "/opt/owasp/dependency-track-frontend"
 CONFIG_JSON_PATH = f"{APP_DIR}/static/config.json"
+INDEX_HTML_PATH = f"{APP_DIR}/index.html"
+
+_BASE_HREF_RE = re.compile(r"<base href=[^>]*>")
 
 PORT = 8080
 
@@ -54,6 +58,31 @@ def render_config_json(
         "OIDC_LOGIN_BUTTON_TEXT": oidc.get("login-button-text", ""),
     }
     return json.dumps(config, indent=2, sort_keys=True)
+
+
+def base_path_from_url(url: str | None) -> str:
+    """Return the SPA base path for an ingress URL.
+
+    When the ingress routes by path (e.g. ``http://host/model-app``), the SPA is
+    served under that prefix and its ``<base href>`` must point at it so the
+    browser requests assets at the prefixed paths. With host-based (subdomain)
+    routing there is no prefix and the base path is ``/``.
+    """
+    if not url:
+        return "/"
+    from urllib.parse import urlparse
+
+    path = urlparse(url).path.rstrip("/")
+    return f"{path}/" if path else "/"
+
+
+def rewrite_base_href(index_html: str, base_path: str) -> str:
+    """Rewrite the SPA entrypoint's ``<base href>`` to ``base_path``.
+
+    Idempotent: it replaces whatever base href is present, so it can be applied
+    on every reconcile regardless of the file's current state.
+    """
+    return _BASE_HREF_RE.sub(f"<base href={base_path}>", index_html, count=1)
 
 
 def pebble_layer() -> dict[str, Any]:
