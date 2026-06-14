@@ -19,6 +19,10 @@ applications:
     channel: latest/stable
     scale: 1
     constraints: arch=amd64 mem=4096M
+    # 'data' holds local file storage (uploaded BOMs and generated files) when
+    # file-storage=local. Switch to S3 before scaling out (see the docs).
+    storage:
+      data: 5G
     trust: false
   dependency-track-frontend:
     charm: dependency-track-frontend
@@ -29,6 +33,11 @@ applications:
     charm: postgresql-k8s
     channel: 14/stable
     scale: 1
+    # The 1Gi default is too small: Dependency-Track's automatic schema
+    # migration and seeding (plus WAL) fill it on first boot, leaving the unit
+    # 'blocked: <10% free space on pgdata volume'. Size for real-world BOM data.
+    storage:
+      pgdata: 10G
     trust: true
   traefik-k8s:
     charm: traefik-k8s

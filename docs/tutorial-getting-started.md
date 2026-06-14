@@ -19,8 +19,16 @@ juju add-model dependency-track
 Dependency-Track stores all of its state in PostgreSQL.
 
 ```bash
-juju deploy postgresql-k8s --channel 14/stable --trust
+juju deploy postgresql-k8s --channel 14/stable --trust --storage pgdata=10G
 ```
+
+> **Size the database storage.** The PostgreSQL charm defaults to a 1Gi
+> `pgdata` volume. Dependency-Track's automatic schema migration and seeding
+> (plus write-ahead log) fill that on first boot, leaving the unit
+> `blocked: <10% free space on pgdata volume` and the API server stuck
+> `waiting for the API server to become ready`. Always pass an explicit
+> `--storage pgdata=<size>` (10G is a sensible starting point; grow it for
+> large BOM datasets). The bundle in `bundle/bundle.yaml` sets this for you.
 
 ## 3. Deploy the Dependency-Track charms
 

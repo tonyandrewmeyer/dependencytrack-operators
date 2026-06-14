@@ -44,7 +44,7 @@ losing access to the stored integration credentials.
 | `waiting: waiting for database credentials` | Database relation present; PostgreSQL not ready yet. |
 | `waiting: waiting for the leader to initialise the encryption key` | Non-leader unit waiting for the leader to create the KEK. |
 | `blocked: file-storage=s3: integrate ...` | `file-storage=s3` without an `s3` relation. |
-| `maintenance: waiting for the API server to become ready` | Service started; running migrations or warming up. |
+| `maintenance: waiting for the API server to become ready` (stuck) | Often the database is wedged. Check `postgresql-k8s`: `blocked: <10% free space on pgdata volume` means the `pgdata` volume is too small — redeploy PostgreSQL with `--storage pgdata=10G` (the default 1Gi cannot hold the migrated/seeded schema). |
 | `active` | Serving. |
 | Frontend `waiting: waiting for the API server's external URL` | The API server has no ingress yet, so there is no browser-reachable URL to give the SPA. |
 
