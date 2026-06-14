@@ -1,0 +1,38 @@
+# Charm / rock build artifacts
+*.charm
+*.rock
+*.tar
+build/
+*.snap
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.tox/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Rockcraft / Charmcraft
+parts/
+stage/
+prime/
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+.terraform.lock.hcl
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# Local secrets / scratch
+*.local
+/tmp/
