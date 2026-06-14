@@ -1,81 +1,108 @@
 #!/usr/bin/env python3
-# Copyright 2026 Ubuntu
+# Copyright 2026 Tony Meyer
 # See LICENSE file for licensing details.
 
-"""Charm the application."""
+"""Charmed operator for the Dependency-Track frontend.
+
+Like the API server charm, this follows a holistic "reconcile" pattern: every
+relevant event converges the workload. The frontend's only state is the rendered
+config.json (the API URL and OIDC settings, learned from the API server) plus the
+nginx Pebble service.
+"""
+
+from __future__ import annotations
 
 import logging
-import time
 
 import ops
+from charms.loki_k8s.v1.loki_push_api import LogForwarder
+from charms.traefik_k8s.v2.ingress import IngressPerAppRequirer
 
-# A standalone module for workload-specific logic (no charming concerns):
-import dependency_track_frontend
+import dependency_track_frontend as workload
 
 logger = logging.getLogger(__name__)
 
-SERVICE_NAME = "some-service"  # Name of Pebble service that runs in the workload container.
+API_ENDPOINT = "dependency-track"
 
 
 class DependencyTrackFrontendCharm(ops.CharmBase):
-    """Charm the application."""
+    """Charm the Dependency-Track frontend."""
 
     def __init__(self, framework: ops.Framework):
         super().__init__(framework)
-        framework.observe(self.on["some_container"].pebble_ready, self._on_pebble_ready)
-        self.container = self.unit.get_container("some-container")
+        self.container = self.unit.get_container(workload.CONTAINER_NAME)
+        self.ingress = IngressPerAppRequirer(
+            self, relation_name="ingress", port=workload.PORT, strip_prefix=True
+        )
+        self.logging = LogForwarder(self, relation_name="logging")
 
-    def _on_pebble_ready(self, event: ops.PebbleReadyEvent):
-        """Handle pebble-ready event."""
-        self.unit.status = ops.MaintenanceStatus("starting workload")
-        # To start the workload, we'll add a Pebble layer to the workload container.
-        # The layer specifies which service to run.
-        layer: ops.pebble.LayerDict = {
-            "services": {
-                SERVICE_NAME: {
-                    "override": "replace",
-                    "summary": "A service that runs in the workload container",
-                    "command": "/bin/foo",  # Change this!
-                    "startup": "enabled",
-                }
-            }
-        }
-        self.container.add_layer("base", layer, combine=True)
-        # If the container image is a rock, the container already has a Pebble layer.
-        # In this case, you could remove 'add_layer' or use 'add_layer' to extend the rock's layer.
-        # To learn about rocks, see https://documentation.ubuntu.com/rockcraft/en/stable/
-        self.container.replan()  # Starts the service (because 'startup' is enabled in the layer).
-        self.wait_for_ready()
-        version = dependency_track_frontend.get_version()
-        if version is not None:
-            self.unit.set_workload_version(version)
+        framework.observe(self.on.config_changed, self._reconcile)
+        framework.observe(self.on.update_status, self._reconcile)
+        framework.observe(self.on.upgrade_charm, self._reconcile)
+        framework.observe(self.on[workload.CONTAINER_NAME].pebble_ready, self._reconcile)
+        framework.observe(self.on[API_ENDPOINT].relation_changed, self._reconcile)
+        framework.observe(self.on[API_ENDPOINT].relation_broken, self._reconcile)
+        framework.observe(self.ingress.on.ready, self._reconcile)
+        framework.observe(self.ingress.on.revoked, self._reconcile)
+
+    def _reconcile(self, _: ops.EventBase) -> None:
+        """Converge the workload with the desired state."""
+        self.unit.set_ports(workload.PORT)
+
+        if not self.container.can_connect():
+            self.unit.status = ops.WaitingStatus("waiting for the workload container")
+            return
+
+        api_url, oidc = self._api_settings()
+        config_json = workload.render_config_json(
+            api_url, bool(self.config["api-with-credentials"]), oidc
+        )
+        self.container.push(workload.CONFIG_JSON_PATH, config_json, make_dirs=True)
+        self.container.add_layer("frontend", workload.pebble_layer(), combine=True)
+        self.container.replan()
+
+        if not api_url:
+            if self.model.get_relation(API_ENDPOINT) is None:
+                self.unit.status = ops.BlockedStatus(
+                    "Integrate with dependency-track-api-server, or set the 'api-url' config"
+                )
+            else:
+                self.unit.status = ops.WaitingStatus(
+                    "waiting for the API server's external URL (does it have ingress?)"
+                )
+            return
+
+        if not self._is_ready():
+            self.unit.status = ops.MaintenanceStatus("starting the frontend")
+            return
         self.unit.status = ops.ActiveStatus()
 
-    def is_ready(self) -> bool:
-        """Check whether the workload is ready to use."""
-        # We'll first check whether all Pebble services are running.
-        for name, service_info in self.container.get_services().items():
-            if not service_info.is_running():
-                logger.info("the workload is not ready (service '%s' is not running)", name)
-                return False
-        # The Pebble services are running, but the workload might not be ready to use.
-        # So we'll check whether all Pebble 'ready' checks are passing.
+    def _is_ready(self) -> bool:
+        """Return whether the workload's readiness check is passing."""
         checks = self.container.get_checks(level=ops.pebble.CheckLevel.READY)
-        for check_info in checks.values():
-            if check_info.status != ops.pebble.CheckStatus.UP:
-                return False
-        return True
+        return all(check.status == ops.pebble.CheckStatus.UP for check in checks.values())
 
-    def wait_for_ready(self) -> None:
-        """Wait for the workload to be ready to use."""
-        for _ in range(3):
-            if self.is_ready():
-                return
-            time.sleep(1)
-        logger.error("the workload was not ready within the expected time")
-        raise RuntimeError("workload is not ready")
-        # The runtime error is for you (the charm author) to see, not for the user of the charm.
-        # Make sure that this function waits long enough for the workload to be ready.
+    def _api_settings(self) -> tuple[str, dict[str, str]]:
+        """Resolve the API base URL and OIDC settings.
+
+        A non-empty 'api-url' config option always wins; otherwise the values are
+        taken from the dependency-track relation with the API server.
+        """
+        override = str(self.config["api-url"]).strip()
+        relation = self.model.get_relation(API_ENDPOINT)
+        data = relation.data[relation.app] if relation and relation.app else {}
+
+        api_url = override or data.get("api-url", "")
+        oidc: dict[str, str] = {}
+        if data.get("oidc-enabled") == "true":
+            oidc = {
+                "issuer": data.get("oidc-issuer", ""),
+                "client-id": data.get("oidc-client-id", ""),
+                "flow": data.get("oidc-flow", ""),
+                "scope": data.get("oidc-scope", "openid profile email"),
+                "login-button-text": data.get("oidc-login-button-text", ""),
+            }
+        return api_url, oidc
 
 
 if __name__ == "__main__":  # pragma: nocover

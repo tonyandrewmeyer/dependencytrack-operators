@@ -1,20 +1,86 @@
-# Copyright 2026 Ubuntu
+# Copyright 2026 Tony Meyer
 # See LICENSE file for licensing details.
 
-"""Functions for interacting with the workload.
+"""Workload logic for the Dependency-Track frontend.
 
-The intention is that this module could be used outside the context of a charm.
+The frontend is a static single-page application served by nginx. Its only
+runtime configuration is a ``config.json`` file fetched by the browser, which
+the charm renders from relation and configuration data. This module holds the
+pure, charm-independent logic for rendering that file and the Pebble layer.
 """
 
-import logging
+from __future__ import annotations
 
-logger = logging.getLogger(__name__)
+import json
+from typing import Any
+
+CONTAINER_NAME = "frontend"
+SERVICE_NAME = "nginx"
+
+# Where the SPA is served from in the rock, and the runtime config file the
+# browser fetches (paths match the upstream image layout).
+APP_DIR = "/opt/owasp/dependency-track-frontend"
+CONFIG_JSON_PATH = f"{APP_DIR}/static/config.json"
+
+PORT = 8080
+
+# Feature flags default to the upstream values; they are not currently exposed
+# as charm configuration but are kept here so config.json is complete.
+DEFAULT_FEATURE_FLAGS = {
+    "GLOBAL_POLICY_VIOLATION_AUDIT": True,
+    "GLOBAL_VULNERABILITY_AUDIT": True,
+}
 
 
-# Functions for interacting with the workload, for example over HTTP:
+def render_config_json(
+    api_url: str,
+    api_with_credentials: bool,
+    oidc: dict[str, str] | None = None,
+) -> str:
+    """Render the frontend's runtime ``config.json``.
+
+    ``api_url`` is the browser-reachable base URL of the API server. ``oidc`` may
+    contain ``issuer``, ``client-id``, ``flow``, ``scope`` and ``login-button-text``.
+    """
+    oidc = oidc or {}
+    config: dict[str, Any] = {
+        "API_BASE_URL": api_url,
+        "API_WITH_CREDENTIALS": bool(api_with_credentials),
+        "FEATURE_FLAGS": DEFAULT_FEATURE_FLAGS,
+        "OIDC_ISSUER": oidc.get("issuer", ""),
+        "OIDC_CLIENT_ID": oidc.get("client-id", ""),
+        "OIDC_FLOW": oidc.get("flow", ""),
+        "OIDC_SCOPE": oidc.get("scope", "openid profile email"),
+        "OIDC_LOGIN_BUTTON_TEXT": oidc.get("login-button-text", ""),
+    }
+    return json.dumps(config, indent=2, sort_keys=True)
 
 
-def get_version() -> str | None:
-    """Get the running version of the workload."""
-    # You'll need to implement this function (or remove it if not needed).
-    return None
+def pebble_layer() -> dict[str, Any]:
+    """Build the Pebble layer that runs and supervises nginx."""
+    return {
+        "summary": "Dependency-Track frontend",
+        "description": "nginx serving the Dependency-Track single-page application.",
+        "services": {
+            SERVICE_NAME: {
+                "override": "replace",
+                "summary": "nginx serving the Dependency-Track SPA",
+                # daemon off keeps nginx in the foreground so Pebble supervises
+                # it directly; the rock provides /etc/nginx/nginx.conf.
+                "command": "nginx -g 'daemon off;'",
+                "startup": "enabled",
+                "on-check-failure": {"online": "restart"},
+            }
+        },
+        "checks": {
+            "online": {
+                "override": "replace",
+                "level": "ready",
+                "startup": "enabled",
+                "period": "30s",
+                "timeout": "5s",
+                "threshold": 3,
+                "http": {"url": f"http://localhost:{PORT}/"},
+            }
+        },
+    }

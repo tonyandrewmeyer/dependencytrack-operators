@@ -1,20 +1,24 @@
-# This file configures Charmcraft.
-# See https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/
+# Charmcraft configuration for the Dependency-Track frontend charm.
+# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/
 type: charm
 name: dependency-track-frontend
-title: Charm Template
-summary: A very short one-line summary of the charm.
+title: Dependency-Track Frontend
+summary: The web user interface of OWASP Dependency-Track.
 description: |
-  A single sentence that says what the charm is, concisely and memorably.
+  Dependency-Track is an intelligent Software Composition Analysis (SCA)
+  platform from the OWASP Foundation.
 
-  A paragraph of one to three short sentences, that describe what the charm does.
+  This charm operates the Dependency-Track **frontend**: the single-page web
+  application that provides the user interface. It is a static site served by
+  nginx; at runtime it talks to a Dependency-Track API server, whose external
+  URL it learns by being related to the dependency-track-api-server charm.
 
-  A third paragraph that explains what need the charm meets.
+  Relate this charm to dependency-track-api-server for the API URL and OIDC
+  settings, and to an ingress for external access.
 
-  Finally, a paragraph that describes whom the charm is useful for.
+  This is a Kubernetes charm and must be deployed on a Kubernetes cloud. It is
+  designed to run the Dependency-Track frontend rock built from this repository.
 
-# Documentation:
-# https://documentation.ubuntu.com/charmcraft/stable/howto/build-guides/select-platforms/
 base: ubuntu@24.04
 platforms:
   amd64:
@@ -24,48 +28,55 @@ assumes:
   - juju >= 3.6
   - k8s-api
 
+containers:
+  frontend:
+    resource: frontend-image
+
+resources:
+  frontend-image:
+    type: oci-image
+    description: >-
+      OCI image for the Dependency-Track frontend. This charm is built for the
+      dependency-track-frontend rock in this repository (nginx serving the SPA
+      with a Pebble entrypoint). The upstream image is referenced as the source.
+    upstream-source: docker.io/dependencytrack/frontend:5.0.1
+
+requires:
+  dependency-track:
+    interface: dependency_track
+    limit: 1
+    optional: true
+  ingress:
+    interface: ingress
+    limit: 1
+    optional: true
+  logging:
+    interface: loki_push_api
+    optional: true
+
+config:
+  options:
+    api-url:
+      description: |
+        Base URL of the Dependency-Track API server, as reachable from users'
+        browsers (the single-page app calls it directly). Usually left empty and
+        provided automatically by relating to dependency-track-api-server over
+        the 'dependency-track' endpoint; set this only to override that value.
+      type: string
+      default: ""
+    api-with-credentials:
+      description: |
+        Whether the frontend should send credentials (cookies) with API
+        requests. Required when the API is served from a different origin and
+        cookie-based sessions are used.
+      type: boolean
+      default: false
+
 parts:
   charm:
     plugin: uv
     source: .
     build-snaps:
       - astral-uv
-
-# (Optional) Configuration options for the charm
-# This config section defines charm config options, and populates the Configure
-# tab on Charmhub.
-# More information on this section at:
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#config
-# General configuration documentation:
-# https://documentation.ubuntu.com/juju/3.6/reference/configuration/#application-configuration
-config:
-  options:
-    # An example config option to customise the log level of the workload
-    log-level:
-      description: |
-        Configures the log level of gunicorn.
-
-        Acceptable values are: "info", "debug", "warning", "error" and "critical"
-      default: "info"
-      type: string
-
-# Your workload's containers.
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#containers
-containers:
-  some-container:
-    resource: some-container-image
-
-# This field populates the Resources tab on Charmhub.
-# https://documentation.ubuntu.com/charmcraft/stable/reference/files/charmcraft-yaml-file/#resources
-resources:
-  # An OCI image resource for each container listed above.
-  # You may remove this if your charm will run without a workload sidecar container.
-  some-container-image:
-    type: oci-image
-    description: OCI image for the 'some-container' container
-    # The upstream-source field is ignored by Charmcraft and Juju, but it can be
-    # useful to developers in identifying the source of the OCI image.  It is also
-    # used by the 'canonical/charming-actions' GitHub action for automated releases.
-    # The test_deploy function in tests/integration/test_charm.py reads upstream-source
-    # to determine which OCI image to use when running the charm's integration tests.
-    upstream-source: some-repo/some-image:some-tag
+    build-packages:
+      - git
