@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Any
+from typing import Any, cast
+
+import ops
 
 CONTAINER_NAME = "frontend"
 SERVICE_NAME = "nginx"
@@ -85,9 +87,9 @@ def rewrite_base_href(index_html: str, base_path: str) -> str:
     return _BASE_HREF_RE.sub(f"<base href={base_path}>", index_html, count=1)
 
 
-def pebble_layer() -> dict[str, Any]:
+def pebble_layer() -> ops.pebble.LayerDict:
     """Build the Pebble layer that runs and supervises nginx."""
-    return {
+    layer = {
         "summary": "Dependency-Track frontend",
         "description": "nginx serving the Dependency-Track single-page application.",
         "services": {
@@ -113,3 +115,4 @@ def pebble_layer() -> dict[str, Any]:
             }
         },
     }
+    return cast("ops.pebble.LayerDict", layer)

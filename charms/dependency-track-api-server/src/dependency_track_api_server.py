@@ -18,7 +18,9 @@ them and replacing ``.`` and ``-`` with ``_`` (e.g. ``dt.datasource.url`` become
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import cast
+
+import ops
 
 # The container path where the workload's JAR and libraries live (set by the
 # upstream image). The Pebble service runs from here so the relative classpath
@@ -149,9 +151,9 @@ def pebble_command() -> str:
     )
 
 
-def pebble_layer(environment: dict[str, str]) -> dict[str, Any]:
+def pebble_layer(environment: dict[str, str]) -> ops.pebble.LayerDict:
     """Build the Pebble layer that runs and supervises the API server."""
-    return {
+    layer = {
         "summary": "Dependency-Track API server",
         "description": "The Dependency-Track REST API and analysis engine.",
         "services": {
@@ -182,3 +184,4 @@ def pebble_layer(environment: dict[str, str]) -> dict[str, Any]:
             }
         },
     }
+    return cast("ops.pebble.LayerDict", layer)

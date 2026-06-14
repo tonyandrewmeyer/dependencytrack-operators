@@ -111,6 +111,7 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
             # _prerequisites has set an appropriate blocked/waiting status.
             return
         database, s3_config, ldap_password = prerequisites
+        assert kek is not None  # noqa: S101 — guaranteed non-None by _prerequisites
 
         if self.config["file-storage"] == "local" and self.app.planned_units() > 1:
             logger.warning(
