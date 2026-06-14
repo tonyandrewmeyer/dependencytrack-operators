@@ -1,0 +1,38 @@
+# Pre-commit hooks for the Dependency-Track operator monorepo.
+#
+# These gate commits on each charm's lint (ruff format check, ruff, codespell,
+# pyright) and unit tests, so nothing with a linting or unit-test failure can be
+# committed. Each charm's hooks only run when that charm's files are staged.
+#
+# Install once with:  pre-commit install
+# Run on everything:  pre-commit run --all-files
+#
+# The hooks shell out to the per-charm tox environments (language: system), so
+# tox must be on PATH (it is installed as a uv tool under ~/.local/bin).
+repos:
+  - repo: local
+    hooks:
+      - id: api-server-lint
+        name: api-server lint (ruff + codespell + pyright)
+        entry: bash -c 'cd charms/dependency-track-api-server && exec tox -e lint'
+        language: system
+        pass_filenames: false
+        files: ^charms/dependency-track-api-server/
+      - id: api-server-unit
+        name: api-server unit tests
+        entry: bash -c 'cd charms/dependency-track-api-server && exec tox -e unit'
+        language: system
+        pass_filenames: false
+        files: ^charms/dependency-track-api-server/
+      - id: frontend-lint
+        name: frontend lint (ruff + codespell + pyright)
+        entry: bash -c 'cd charms/dependency-track-frontend && exec tox -e lint'
+        language: system
+        pass_filenames: false
+        files: ^charms/dependency-track-frontend/
+      - id: frontend-unit
+        name: frontend unit tests
+        entry: bash -c 'cd charms/dependency-track-frontend && exec tox -e unit'
+        language: system
+        pass_filenames: false
+        files: ^charms/dependency-track-frontend/
