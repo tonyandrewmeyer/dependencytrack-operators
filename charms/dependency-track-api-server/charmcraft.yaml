@@ -34,7 +34,7 @@ assumes:
 # Persistent data (local file storage and other application data) lives on the
 # 'data' storage mounted at /data.
 containers:
-  api-server:
+  apiserver:
     resource: api-server-image
     mounts:
       - storage: data

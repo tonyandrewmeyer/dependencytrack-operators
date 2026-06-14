@@ -108,6 +108,33 @@ class TestStatus:
         assert state_out.unit_status == testing.ActiveStatus()
         assert state_out.workload_version == "5.0.1"
 
+    def test_maintenance_while_not_ready(self, ctx: testing.Context):
+        # Service running but the readiness check still DOWN (e.g. first-start
+        # schema migration / NVD mirror): the unit waits, it does not go active.
+        state_in = testing.State(
+            leader=True,
+            containers={_container(ready=False)},
+            relations={_database(), testing.PeerRelation("peers")},
+        )
+        state_out = ctx.run(ctx.on.config_changed(), state_in)
+        assert isinstance(state_out.unit_status, ops.MaintenanceStatus)
+        assert "ready" in state_out.unit_status.message
+
+    def test_check_recovered_goes_active(self, ctx: testing.Context):
+        # When the readiness check recovers, the charm reconciles immediately
+        # rather than waiting for the next update-status.
+        container = _container()
+        (check,) = container.check_infos
+        state_in = testing.State(
+            leader=True,
+            containers={container},
+            relations={_database(), testing.PeerRelation("peers")},
+        )
+        state_out = ctx.run(
+            ctx.on.pebble_check_recovered(container=container, info=check), state_in
+        )
+        assert state_out.unit_status == testing.ActiveStatus()
+
 
 class TestEnvironment:
     def _run_active(self, ctx: testing.Context, **config) -> dict[str, str]:
@@ -231,7 +258,7 @@ class TestKek:
         )
         state_out = ctx.run(ctx.on.config_changed(), state_in)
         # The leader should have created exactly one application secret for the KEK.
-        assert len(state_out.secrets) == 1
+        assert len(list(state_out.secrets)) == 1
 
     def test_non_leader_waits_for_kek(self, ctx: testing.Context):
         state_in = testing.State(

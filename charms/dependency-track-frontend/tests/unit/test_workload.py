@@ -5,6 +5,8 @@
 
 import json
 
+import ops
+
 import dependency_track_frontend as workload
 
 
@@ -75,12 +77,14 @@ class TestRewriteBaseHref:
 
 class TestPebbleLayer:
     def test_service(self):
-        layer = workload.pebble_layer()
-        service = layer["services"][workload.SERVICE_NAME]
-        assert "nginx" in service["command"]
-        assert service["startup"] == "enabled"
+        layer = ops.pebble.Layer(workload.pebble_layer())
+        service = layer.services[workload.SERVICE_NAME]
+        assert "nginx" in service.command
+        assert service.startup == "enabled"
 
     def test_check(self):
-        layer = workload.pebble_layer()
-        url = layer["checks"]["online"]["http"]["url"]
+        layer = ops.pebble.Layer(workload.pebble_layer())
+        http = layer.checks["online"].http
+        assert http is not None
+        url = http.get("url")
         assert url == f"http://localhost:{workload.PORT}/"

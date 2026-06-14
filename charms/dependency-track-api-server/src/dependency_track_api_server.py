@@ -32,9 +32,12 @@ APP_DIR = "/opt/owasp/dependency-track"
 DATA_DIR = "/data"
 LOGBACK_PATH = f"{DATA_DIR}/logback.xml"
 
-# Name of the Pebble service and the workload container.
+# Name of the Pebble service and the workload container. The container name
+# avoids a dash so that Pebble check events (e.g. pebble_check_recovered) work
+# under ops testing, whose event-name normalisation otherwise mismatches a
+# hyphenated container name.
 SERVICE_NAME = "api-server"
-CONTAINER_NAME = "api-server"
+CONTAINER_NAME = "apiserver"
 
 # The application (REST/UI) port and the separate management port that exposes
 # health and Prometheus metrics endpoints independently of the application.

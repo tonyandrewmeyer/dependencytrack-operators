@@ -3,6 +3,8 @@
 
 """Unit tests for the pure workload logic (no charming concerns)."""
 
+import ops
+
 import dependency_track_api_server as workload
 
 
@@ -73,19 +75,24 @@ class TestParseVersion:
 
 class TestPebbleLayer:
     def test_service_command_and_workdir(self):
-        layer = workload.pebble_layer({"DT_DATASOURCE_URL": "jdbc:postgresql://x/y"})
-        service = layer["services"][workload.SERVICE_NAME]
-        assert service["working-dir"] == workload.APP_DIR
-        assert "org.dependencytrack.Application" in service["command"]
-        assert service["startup"] == "enabled"
+        layer = ops.pebble.Layer(
+            workload.pebble_layer({"DT_DATASOURCE_URL": "jdbc:postgresql://x/y"})
+        )
+        service = layer.services[workload.SERVICE_NAME]
+        assert service.working_dir == workload.APP_DIR
+        assert "org.dependencytrack.Application" in service.command
+        assert service.startup == "enabled"
 
     def test_environment_passed_through(self):
         env = {"DT_DATASOURCE_URL": "jdbc:postgresql://x/y", "DT_METRICS_ENABLED": "true"}
-        layer = workload.pebble_layer(env)
-        assert layer["services"][workload.SERVICE_NAME]["environment"] == env
+        layer = ops.pebble.Layer(workload.pebble_layer(env))
+        assert layer.services[workload.SERVICE_NAME].environment == env
 
     def test_health_check_targets_management_port(self):
-        layer = workload.pebble_layer({})
-        url = layer["checks"]["online"]["http"]["url"]
+        layer = ops.pebble.Layer(workload.pebble_layer({}))
+        http = layer.checks["online"].http
+        assert http is not None
+        url = http.get("url")
+        assert url is not None
         assert str(workload.MANAGEMENT_PORT) in url
         assert url.endswith("/health")

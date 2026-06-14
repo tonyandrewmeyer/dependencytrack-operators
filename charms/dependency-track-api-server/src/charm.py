@@ -76,6 +76,12 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
         framework.observe(self.on.upgrade_charm, self._reconcile)
         framework.observe(self.on.secret_changed, self._reconcile)
         framework.observe(self.on[workload.CONTAINER_NAME].pebble_ready, self._reconcile)
+        # The API server's readiness check can take minutes to pass on first
+        # start (schema migration, NVD mirror). Reconcile as soon as the check
+        # changes state so the unit reflects readiness promptly, rather than
+        # waiting for the next update-status.
+        framework.observe(self.on[workload.CONTAINER_NAME].pebble_check_recovered, self._reconcile)
+        framework.observe(self.on[workload.CONTAINER_NAME].pebble_check_failed, self._reconcile)
         framework.observe(self.on[PEERS].relation_created, self._reconcile)
         framework.observe(self.on[PEERS].relation_changed, self._reconcile)
         framework.observe(self.database.on.database_created, self._reconcile)
