@@ -93,6 +93,7 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
         framework.observe(self.s3.on.credentials_gone, self._reconcile)
         framework.observe(self.on[FRONTEND_ENDPOINT].relation_joined, self._reconcile)
         framework.observe(self.on[FRONTEND_ENDPOINT].relation_changed, self._reconcile)
+        framework.observe(self.on.get_kek_action, self._on_get_kek)
 
     # -- Main reconciliation ------------------------------------------------
 
@@ -105,7 +106,14 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
 
         # These are safe to do regardless of workload readiness.
         self.unit.set_ports(workload.APP_PORT)
-        kek = self._ensure_kek()
+        try:
+            provided_kek = self._configured_kek()
+        except (ops.SecretNotFoundError, ops.model.ModelError):
+            self.unit.status = ops.BlockedStatus(
+                "the kek secret was not found or has not been granted to this app"
+            )
+            return
+        kek = self._ensure_kek(provided_kek)
         self._publish_to_frontend()
 
         if not self.container.can_connect():
@@ -227,6 +235,8 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
             return f"invalid file-storage {file_storage!r}; expected 'local', 's3' or 'memory'"
         if int(self.config["bcrypt-rounds"]) < 4:
             return "bcrypt-rounds must be at least 4"
+        if len(str(self.config["api-key-prefix"])) > 251:
+            return "api-key-prefix must be at most 251 characters"
         if self.config["oidc-enabled"] and not self.config["oidc-issuer"]:
             return "oidc-enabled is true but oidc-issuer is not set"
         if self.config["ldap-enabled"] and not self.config["ldap-server-url"]:
@@ -252,30 +262,67 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
 
     # -- Encryption key (KEK) ----------------------------------------------
 
-    def _ensure_kek(self) -> str | None:
+    def _ensure_kek(self, provided: str | None) -> str | None:
         """Return the shared key-encryption-key, creating it on the leader.
 
         The KEK encrypts secrets that Dependency-Track stores in the database and
-        must be identical across all units. The leader generates it once and
-        stores it in an application Juju secret; every unit reads it from there.
+        must be identical across all units. An operator-provided KEK (the ``kek``
+        config secret, used to restore a backup) always wins. Otherwise the
+        leader generates one once and stores it in an application Juju secret;
+        every unit reads it from there.
         """
+        if provided:
+            return provided
+        stored = self._stored_kek()
+        if stored is not None:
+            return stored
         peer = self.model.get_relation(PEERS)
-        if peer is None:
-            return None
-        secret_id = peer.data[self.app].get("kek-secret-id")
-        if secret_id:
-            try:
-                secret = self.model.get_secret(id=secret_id)
-                return secret.get_content(refresh=True)["kek"]
-            except (ops.SecretNotFoundError, ops.model.ModelError):
-                return None
-        if not self.unit.is_leader():
+        if peer is None or not self.unit.is_leader():
             return None
         # openssl rand -base64 32, in Python.
         kek = base64.b64encode(secrets.token_bytes(32)).decode()
         secret = self.app.add_secret({"kek": kek}, label=KEK_SECRET_LABEL)
         peer.data[self.app]["kek-secret-id"] = secret.id or ""
         return kek
+
+    def _stored_kek(self) -> str | None:
+        """Return the charm-generated KEK from the peer-shared secret, if any.
+
+        Read-only: unlike :meth:`_ensure_kek` it never generates a new key, so a
+        transient failure to read the secret cannot rotate (and thereby orphan)
+        the operator's encrypted data.
+        """
+        peer = self.model.get_relation(PEERS)
+        if peer is None:
+            return None
+        secret_id = peer.data[self.app].get("kek-secret-id")
+        if not secret_id:
+            return None
+        try:
+            return self.model.get_secret(id=secret_id).get_content(refresh=True)["kek"]
+        except (ops.SecretNotFoundError, ops.model.ModelError):
+            return None
+
+    def _configured_kek(self) -> str | None:
+        """Return the operator-provided KEK from the ``kek`` user secret, if set."""
+        secret_id = self.config.get("kek")
+        if not secret_id:
+            return None
+        content = self.model.get_secret(id=str(secret_id)).get_content(refresh=True)
+        # Prefer a 'kek' key; otherwise accept any single value.
+        return content.get("kek") or next(iter(content.values()), None)
+
+    def _on_get_kek(self, event: ops.ActionEvent) -> None:
+        """Reveal the KEK currently in use, for backup."""
+        try:
+            kek = self._configured_kek() or self._stored_kek()
+        except (ops.SecretNotFoundError, ops.model.ModelError):
+            event.fail("the kek config secret could not be read")
+            return
+        if not kek:
+            event.fail("the encryption key has not been initialised yet")
+            return
+        event.set_results({"kek": kek})
 
     # -- S3 ----------------------------------------------------------------
 

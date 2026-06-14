@@ -1,0 +1,63 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs on the same ref (a new push to a PR supersedes the old).
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint-unit:
+    name: Lint & unit (${{ matrix.charm }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        charm:
+          - dependency-track-api-server
+          - dependency-track-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+      # The tox environments use the uv-venv-lock-runner (tox-uv), which installs
+      # exactly the versions pinned in each charm's uv.lock.
+      - name: Lint (ruff + codespell + pyright)
+        run: uvx --with tox-uv tox -e lint
+        working-directory: charms/${{ matrix.charm }}
+      - name: Unit tests
+        run: uvx --with tox-uv tox -e unit
+        working-directory: charms/${{ matrix.charm }}
+
+  pack:
+    name: Pack (${{ matrix.charm }})
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        charm:
+          - dependency-track-api-server
+          - dependency-track-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up LXD
+        uses: canonical/setup-lxd@v0.1.2
+      - name: Install charmcraft
+        run: sudo snap install charmcraft --classic
+      - name: Pack the charm
+        run: charmcraft pack --verbose
+        working-directory: charms/${{ matrix.charm }}
+      - name: Upload the packed charm
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.charm }}
+          path: charms/${{ matrix.charm }}/*.charm
+          if-no-files-found: error
+
+  # Integration tests (tox -e integration) require a live Juju controller on a
+  # Kubernetes cloud and so are not run here; run them against a real model with
+  # `concierge prepare -p dev` and `CHARM_PATH=<packed charm> tox -e integration`.

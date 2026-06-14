@@ -53,7 +53,9 @@ storage:
   data:
     type: filesystem
     location: /data
-    minimum-size: 1G
+    # Holds the 'local' file store (uploaded BOMs and generated reports), which
+    # grows with use; default to a little headroom rather than a token 1G.
+    minimum-size: 2G
     description: |
       Persistent data directory for the API server (mounted at /data). Holds the
       'local' file store (uploaded BOMs and generated reports) and other
@@ -93,6 +95,17 @@ provides:
 peers:
   peers:
     interface: dependency_track_peer
+
+# Operational actions.
+actions:
+  get-kek:
+    description: |
+      Reveal the key-encryption-key (KEK) currently in use, so it can be backed
+      up. The KEK is required to decrypt the secrets Dependency-Track stores in
+      the database (integration credentials, etc.); without it a restored
+      database keeps its data but cannot decrypt those secrets. Store the result
+      securely, separately from the database backup. To restore it into a fresh
+      deployment, add it as a Juju user secret and set the 'kek' config option.
 
 # Charm configuration. Curated, typed options cover common operations; the
 # 'extra-config' escape hatch exposes any other Dependency-Track property.
@@ -145,7 +158,10 @@ config:
       description: |
         Comma-separated list of origins allowed to call the REST API (CORS). The
         default '*' allows the frontend to call the API from any origin; for
-        hardening, set this to the frontend's external URL.
+        hardening, set this to the frontend's external URL. Note: if the frontend
+        is configured with 'api-with-credentials=true', browsers reject a
+        wildcard origin for credentialed requests, so you must set this to the
+        frontend's explicit origin in that case.
       type: string
       default: "*"
 
@@ -159,6 +175,19 @@ config:
           memory - ephemeral, for testing only
       type: string
       default: local
+
+    # Secret management ------------------------------------------------------
+    kek:
+      description: |
+        The key-encryption-key (KEK) used to encrypt secrets Dependency-Track
+        stores in the database, provided as a Juju user secret. Leave unset for
+        normal operation: the charm generates a KEK on first start and keeps it
+        in an application secret. Set this only to restore a known KEK (e.g.
+        alongside a database backup) — create a user secret holding the
+        base64-encoded key under a 'kek' field, grant it to this application,
+        and set this option to the secret URI. A provided KEK always wins over
+        the generated one. See the 'get-kek' action to export the current key.
+      type: secret
 
     # OpenID Connect (also propagated to the frontend) -----------------------
     oidc-enabled:

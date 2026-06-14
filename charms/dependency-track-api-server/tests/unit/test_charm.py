@@ -268,3 +268,68 @@ class TestKek:
         )
         state_out = ctx.run(ctx.on.config_changed(), state_in)
         assert isinstance(state_out.unit_status, ops.WaitingStatus)
+
+    def test_configured_kek_wins(self, ctx: testing.Context):
+        # An operator-provided KEK (the 'kek' config secret, used for restore)
+        # is used verbatim and takes precedence over a generated one.
+        secret = testing.Secret({"kek": "cHJvdmlkZWQ="}, id="secret:abcdefghij0123456789")
+        state_in = testing.State(
+            leader=True,
+            containers={_container()},
+            relations={_database(), testing.PeerRelation("peers")},
+            secrets={secret},
+            config={"kek": secret.id},
+        )
+        state_out = ctx.run(ctx.on.config_changed(), state_in)
+        env = _service_environment(state_out)
+        assert env["DT_SECRET_MANAGEMENT_DATABASE_KEK"] == "cHJvdmlkZWQ="
+
+    def test_configured_kek_ungranted_blocks(self, ctx: testing.Context):
+        # The 'kek' config references a secret that has not been granted to this
+        # app (so it is absent from the unit's view): the charm blocks clearly.
+        state_in = testing.State(
+            leader=True,
+            containers={_container()},
+            relations={_database(), testing.PeerRelation("peers")},
+            config={"kek": "secret:zyxwvutsrq9876543210"},
+        )
+        state_out = ctx.run(ctx.on.config_changed(), state_in)
+        assert isinstance(state_out.unit_status, ops.BlockedStatus)
+        assert "kek" in state_out.unit_status.message
+
+    def test_get_kek_action_returns_generated_key(self, ctx: testing.Context):
+        state_in = testing.State(
+            leader=True,
+            containers={_container()},
+            relations={_database(), testing.PeerRelation("peers")},
+        )
+        # Generate and store the KEK first, then read it back via the action.
+        state_mid = ctx.run(ctx.on.config_changed(), state_in)
+        ctx.run(ctx.on.action("get-kek"), state_mid)
+        import base64
+
+        assert ctx.action_results is not None
+        assert len(base64.b64decode(ctx.action_results["kek"])) == 32
+
+    def test_get_kek_action_fails_before_init(self, ctx: testing.Context):
+        state_in = testing.State(
+            leader=False,
+            containers={_container()},
+            relations={_database(), testing.PeerRelation("peers")},
+        )
+        with pytest.raises(testing.ActionFailed) as exc:
+            ctx.run(ctx.on.action("get-kek"), state_in)
+        assert "not been initialised" in exc.value.message
+
+
+class TestConfigValidation:
+    def test_api_key_prefix_too_long_blocks(self, ctx: testing.Context):
+        state_in = testing.State(
+            leader=True,
+            containers={_container()},
+            relations={_database(), testing.PeerRelation("peers")},
+            config={"api-key-prefix": "x" * 252},
+        )
+        state_out = ctx.run(ctx.on.config_changed(), state_in)
+        assert isinstance(state_out.unit_status, ops.BlockedStatus)
+        assert "api-key-prefix" in state_out.unit_status.message

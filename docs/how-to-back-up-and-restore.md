@@ -41,21 +41,26 @@ for full details, including scheduled backups.
 
 ## Back up the encryption key
 
-Record the KEK so you can restore secrets alongside the database:
+Record the KEK so you can restore secrets alongside the database. The charm
+provides an action that reveals the key currently in use:
 
 ```bash
-# Find the application secret the charm created, then read its content.
-juju secrets
-juju show-secret <secret-id> --reveal
+juju run dependency-track-api-server/leader get-kek
 ```
 
-Store the `kek` value securely (a password manager or vault). To restore it into
-a fresh deployment, set it explicitly before relating the database:
+Store the `kek` value securely (a password manager or vault), separately from
+the database backup. To restore it into a fresh deployment, add it as a Juju
+user secret, grant it to the application, and point the `kek` config option at
+it:
 
 ```bash
-juju config dependency-track-api-server \
-  extra-config="dt.secret-management.database.kek=<base64-kek>"
+secret_id=$(juju add-secret dtrack-kek kek=<base64-kek> | tail -1)
+juju grant-secret dtrack-kek dependency-track-api-server
+juju config dependency-track-api-server kek="$secret_id"
 ```
+
+A provided KEK always wins over the charm-generated one, so this is safe to set
+before or after relating the database.
 
 > The KEK must be identical to the one used when the secrets were written, or the
 > API server will refuse to start. If you only ever restore the database into the
@@ -67,7 +72,7 @@ juju config dependency-track-api-server \
 1. Restore PostgreSQL from a backup
    (`juju run postgresql-k8s/leader restore backup-id=<id>`).
 2. Ensure the API server has the matching KEK (the original Juju secret, or set
-   via `extra-config` as above).
+   via the `kek` config option as above).
 3. The API server reconnects, sees the restored schema, and becomes `active`.
 
 ## Disaster recovery checklist
