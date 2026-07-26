@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 DATABASE_NAME = "dtrack"
 PEERS = "peers"
-KEK_SECRET_LABEL = "kek"  # noqa: S105 (this is a label, not a secret value)
+KEK_SECRET_LABEL = "kek"
 FRONTEND_ENDPOINT = "dependency-track"
 
 
@@ -125,7 +125,7 @@ class DependencyTrackApiServerCharm(ops.CharmBase):
             # _prerequisites has set an appropriate blocked/waiting status.
             return
         database, s3_config, ldap_password = prerequisites
-        assert kek is not None  # noqa: S101 — guaranteed non-None by _prerequisites
+        assert kek is not None
 
         if self.config["file-storage"] == "local" and self.app.planned_units() > 1:
             logger.warning(

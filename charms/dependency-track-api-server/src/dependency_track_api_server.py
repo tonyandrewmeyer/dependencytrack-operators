@@ -54,7 +54,7 @@ LOG_LEVELS = ("TRACE", "DEBUG", "INFO", "WARN", "ERROR")
 
 # The console log pattern used by upstream; kept identical so log output (and any
 # downstream parsing) is unchanged when the charm renders its own logback config.
-_LOGBACK_PATTERN = "%date %level [%logger{0}] %msg%replace( [%mdc{}]){' \\[\\]', ''}%n"  # noqa: E501
+_LOGBACK_PATTERN = "%date %level [%logger{0}] %msg%replace( [%mdc{}]){' \\[\\]', ''}%n"
 
 
 def property_to_env(prop: str) -> str:
