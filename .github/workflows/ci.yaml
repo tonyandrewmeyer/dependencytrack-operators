@@ -6,6 +6,9 @@ on:
   pull_request:
 
 # Cancel superseded runs on the same ref (a new push to a PR supersedes the old).
+
+permissions:
+  contents: read
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -21,9 +24,11 @@ jobs:
           - dependency-track-api-server
           - dependency-track-frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5.4.2
       # The tox environments use the uv-venv-lock-runner (tox-uv), which installs
       # exactly the versions pinned in each charm's uv.lock.
       - name: Lint (ruff + codespell + pyright)
@@ -43,16 +48,18 @@ jobs:
           - dependency-track-api-server
           - dependency-track-frontend
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
       - name: Set up LXD
-        uses: canonical/setup-lxd@v0.1.2
+        uses: canonical/setup-lxd@54a5806e490d92e207b57183cf111ed54bbdeff4 # v0.1.2
       - name: Install charmcraft
         run: sudo snap install charmcraft --classic
       - name: Pack the charm
         run: charmcraft pack --verbose
         working-directory: charms/${{ matrix.charm }}
       - name: Upload the packed charm
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: ${{ matrix.charm }}
           path: charms/${{ matrix.charm }}/*.charm
